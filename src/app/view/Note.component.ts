@@ -24,7 +24,7 @@ import { CommonModule } from "@angular/common";
             (dblclick)="onNoteDblClick($event, note)"
             [style.top.px]="yPos"
             [style.height.px]="height"
-            [style.left.px]="((getSeconds(note.time) / sequencer.bars) * timelineRect.width)"
+            [style.left.px]="((getTimelineBars(note.time) / sequencer.bars) * timelineRect.width)"
             [style.width.px]="getNoteWidth()"
             [attr.data-note-id]="note.id">
             
@@ -282,9 +282,11 @@ export class NoteComponent implements OnDestroy {
     constructor(public cdr: ChangeDetectorRef) {}
 
 
-    getSeconds(t: Tone.Unit.Time) {
+    getTimelineBars(t: Tone.Unit.Time) {
 
-        return Tone.Time(t).toSeconds()
+        if (typeof t === 'number') return t
+        const barSeconds = Tone.Time('1m').toSeconds()
+        return barSeconds > 0 ? Tone.Time(t).toSeconds() / barSeconds : 0
     }
 
     onNoteClick(e, note: SequenceObject) {
@@ -321,7 +323,12 @@ export class NoteComponent implements OnDestroy {
 
     getNoteWidth() {
 
-        return this.width = ((Tone.Time(this.note.length).toSeconds() / this.sequencer.bars) * this.timelineRect.width)
+        const length = this.note.length
+        const lengthInBars = typeof length === 'number'
+            ? length
+            : Tone.Time(length).toSeconds() / Tone.Time('1m').toSeconds()
+
+        return this.width = ((lengthInBars / this.sequencer.bars) * this.timelineRect.width)
     }
 
     getOctave(note: SequenceObject) {

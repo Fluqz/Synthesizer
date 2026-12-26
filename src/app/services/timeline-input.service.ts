@@ -387,10 +387,11 @@ export class TimelineInputService {
         let newTime = original.time + deltaInBars;
         // Boundary: prevent going before start and beyond the timeline end
         const maxTime = this.bars - original.length;
+        newTime = this.applyQuantization(Math.max(0, Math.min(newTime, maxTime)));
         newTime = Math.max(0, Math.min(newTime, maxTime));
 
         positions.set(noteId, {
-          time: this.applyQuantization(newTime),
+          time: newTime,
           length: original.length,
         });
       }
@@ -403,16 +404,23 @@ export class TimelineInputService {
           Math.min(newStartTime, original.time + original.length - 0.05),
         );
 
+        newStartTime = this.applyQuantization(newStartTime);
+        newStartTime = Math.max(
+          0,
+          Math.min(newStartTime, original.time + original.length - 0.05),
+        );
+
         positions.set(noteId, {
-          time: this.applyQuantization(newStartTime),
+          time: newStartTime,
           length: original.time + original.length - newStartTime,
         });
       }
     } else if (state.type === "resize-end") {
       // Resizing end handle of all selected notes
       for (const [noteId, original] of state.originalPositions) {
-        const newEndTime = original.time + original.length + deltaInBars;
+        let newEndTime = original.time + original.length + deltaInBars;
         const minDuration = 0.05;
+        newEndTime = this.applyQuantization(newEndTime);
 
         if (newEndTime <= original.time + minDuration) {
           isValid = false;
@@ -422,7 +430,7 @@ export class TimelineInputService {
         const newLength = newEndTime - original.time;
         positions.set(noteId, {
           time: original.time,
-          length: this.applyQuantization(newLength),
+          length: newLength,
         });
       }
     }
@@ -445,12 +453,11 @@ export class TimelineInputService {
       return { success: false, updatedNotes: new Map() };
     }
 
-    // Check if there was actual movement (X or Y direction)
+    // The timeline's vertical lanes are assigned automatically from overlaps.
+    // Only horizontal movement changes a note's position.
     const hasXMovement = Math.abs(event.clientX - state.startClientX) > 3;
-    const hasYMovement = Math.abs(event.clientY - state.startClientY) > 3;
-    const hasMovement = hasXMovement || hasYMovement;
 
-    if (!hasMovement) {
+    if (!hasXMovement) {
       this.cancelDrag();
       return { success: false, updatedNotes: new Map() };
     }
@@ -479,25 +486,8 @@ export class TimelineInputService {
           note.velocity,
         );
 
-        // Update row index only for move operations (not resize)
-        // Preserve relative row offsets between dragged notes
-        if (
-          state.type === "move" &&
-          state.currentRowIndex !== undefined &&
-          state.originalRowIndices
-        ) {
-          const originalRowIndex = state.originalRowIndices.get(noteId) || 0;
-          const rowOffset = originalRowIndex - state.startRowIndex;
-          note.rowIndex = state.currentRowIndex + rowOffset;
-        }
-
         updatedNotes.set(noteId, position);
       }
-    }
-
-    // Cut overlapping notes on drag end (for move operations)
-    if (state.type === "move") {
-      this.cutOverlappingNotes();
     }
 
     this.cancelDrag();

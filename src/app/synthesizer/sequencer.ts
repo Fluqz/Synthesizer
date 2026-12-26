@@ -142,7 +142,7 @@ export class Sequencer implements ISerialize<ISequencerSerialization>, IComponen
     /** Add a note to the sequence */
     addNote(note: Tone.Unit.Frequency, time: Tone.Unit.Time, length: Tone.Unit.Time, velocity: number): SequenceObject | undefined {
 
-        if(!Tone.isNote(note)) return
+        if(!Tone.isNote(note)) return undefined
 
         const n: SequenceObject = { id: this.count++, note, time, length, velocity, rowIndex: 0 }
 
@@ -155,7 +155,7 @@ export class Sequencer implements ISerialize<ISequencerSerialization>, IComponen
 
     updateNote(id:number, note: Tone.Unit.Frequency, time: Tone.Unit.Time, length: Tone.Unit.Time, velocity: number) {
 
-        if(!Tone.isNote(note)) return
+        if(!Tone.isNote(note)) return null
 
         for(let s of this.sequence) {
             
@@ -166,13 +166,18 @@ export class Sequencer implements ISerialize<ISequencerSerialization>, IComponen
                 // Trigger Release for this note
                 for(let c of this.channels) this.synthesizer.triggerRelease(Tone.Frequency(this.sequence[i].note).toNote(), Tone.getContext().currentTime, c)
 
-                if(this.toneSequence) this.toneSequence.remove(this.sequence[i].time)
+                // Several chord notes can share a start time. Remove only this
+                // event from Tone.Part instead of clearing every event there.
+                if(this.toneSequence) this.toneSequence.remove(this.sequence[i].time, this.sequence[i])
 
-                // Update note
-                this.sequence[i].note = note
-                this.sequence[i].time = time
-                this.sequence[i].length = length
-                this.sequence[i].velocity = velocity
+                // Replace the object so OnPush note views receive a new input.
+                this.sequence[i] = {
+                    ...this.sequence[i],
+                    note,
+                    time,
+                    length,
+                    velocity
+                }
 
                 if(this.toneSequence) this.toneSequence.at(this.sequence[i].time, this.sequence[i])
 
@@ -196,7 +201,7 @@ export class Sequencer implements ISerialize<ISequencerSerialization>, IComponen
                 for(let c of this.channels) this.synthesizer.triggerRelease(Tone.Frequency(this.sequence[i].note).toNote(), Tone.getContext().currentTime, c)
 
                 // Remove from tone sequencer
-                if(this.toneSequence) this.toneSequence.remove(this.sequence[i].time)
+                if(this.toneSequence) this.toneSequence.remove(this.sequence[i].time, this.sequence[i])
                 
                 // Remove note
                 this.sequence.splice(i, 1)

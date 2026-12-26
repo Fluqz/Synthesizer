@@ -374,6 +374,8 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
   private _sequence: SequenceObject[];
 
   noteYArray: number[] = [];
+  /** Automatic visual lane for each note. Lanes indicate overlap only, never pitch. */
+  private noteLaneById = new Map<number, number>();
 
   @Input("bars")
   get bars(): number {
@@ -945,7 +947,8 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
 
   /** DblClick Note Event  */
   removeNote(note: SequenceObject) {
-    if (this.dragState.active && this.dragState.type?.includes("resize"))
+    const activeDrag = this.inputService.getDragState();
+    if (activeDrag.active && activeDrag.type?.includes("resize"))
       return;
 
     this.sequencer.removeNote(note.id);
@@ -1029,26 +1032,12 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     // Handle resize operations directly (legacy resize handler)
-    if (dragState.active && dragState.type?.includes('resize')) {
-      document.body.style.cssText = 'cursor: grabbing !important;';
-      this.resizeNoteMoveHandler(e);
-    }
-    // Handle drag/resize via services
-    else if (this.inputService.isCurrentlyDragging()) {
+    // Both note moves and edge resizes use the same service state and bar units.
+    if (this.inputService.isCurrentlyDragging()) {
       document.body.style.cssText = 'cursor: grabbing !important;';
       
       // Use cached rect during drag to prevent recalculation
       const rect = this.cachedTimelineRect || this.timelineRect;
-      
-      // Update row detection for move operations only (not resize)
-      if (dragState.type === 'move' && rect) {
-        this.inputService.updateDragRow(
-          e.clientY,
-          rect.top,
-          rect.height,
-          this.rows
-        );
-      }
       
       const update = this.inputService.updateDrag(e);
       
@@ -1066,16 +1055,6 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
             noteElement.style.left = noteX + 'px';
             noteElement.style.width = noteWidth + 'px';
             
-            // Only update Y position for move operations (not resize)
-            if (dragState.type === 'move') {
-              const currentRowIndex = dragState.currentRowIndex !== undefined ? dragState.currentRowIndex : 0;
-              const originalRowIndex = dragState.originalRowIndices?.get(noteId) || 0;
-              const rowOffset = originalRowIndex - dragState.startRowIndex;
-              const unclamped = currentRowIndex + rowOffset;
-              const noteRowIndex = Math.max(0, Math.min(unclamped, this.rows - 1));
-              const noteY = (this.wrapperHeight / this.rows) * noteRowIndex;
-              noteElement.style.top = noteY + 'px';
-            }
           }
         }
       }
@@ -1185,10 +1164,23 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
   onDocumentPointerUp(e: PointerEvent) {
     e.stopPropagation();
 
-    // Handle resize end first (legacy resize handler)
-    const dragState = this.inputService.getDragState();
-    if (dragState.active && dragState.type?.includes('resize')) {
-      this.resizeNoteEndHandler(e);
+    const activeDrag = this.inputService.getDragState();
+    const wasResize = activeDrag.active && activeDrag.type?.includes("resize");
+    const commit = activeDrag.active
+      ? this.inputService.endDrag(e)
+      : { success: false, updatedNotes: new Map<number, { time: number; length: number }>() };
+
+    // Restore the canonical geometry after a preview. Clearing these styles
+    // removes Angular's rendered left/width values and sends notes to x = 0.
+    this.restoreNoteGeometry(activeDrag.noteIds ?? []);
+    this.cachedTimelineRect = null;
+
+    if (commit.success) {
+      this.update();
+      this.saveUndo();
+    }
+
+    if (wasResize) {
       document.body.style.cssText = 'cursor: default !important;';
       this.cdr.markForCheck();
       return;
@@ -1199,34 +1191,6 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
     if (selectedIds.length > 0) {
       this.timelineState.selectNotes(selectedIds);
     } else {
-      // Handle drag/resize end via service
-      const commit = this.inputService.endDrag(e);
-      
-      // Clear cached rect after drag
-      this.cachedTimelineRect = null;
-      
-      // ALWAYS clear inline DOM styles (whether drag succeeded or not)
-      // This prevents residual styles from mini-movements
-      const dragState = this.inputService.getDragState();
-      if (dragState.noteIds && dragState.noteIds.length > 0) {
-        for (const noteId of dragState.noteIds) {
-          const noteElement = this._timeline?.nativeElement?.querySelector(
-            `[data-note-id="${noteId}"]`
-          ) as HTMLElement;
-          if (noteElement) {
-            noteElement.style.left = '';
-            noteElement.style.width = '';
-            noteElement.style.top = '';
-          }
-        }
-      }
-      
-      if (commit.success) {
-        this.update();
-        this.updateWrapperHeight();
-        this.saveUndo();
-      }
-      
       // Open note controls ONLY if this was a pure click (never entered drag mode)
       // Check if the target was a note element
       const target = e.target as HTMLElement;
@@ -1343,14 +1307,10 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
 
     const newNotes = this.timelineState.pasteAtNextBar(currentTime);
     if (newNotes.length > 0) {
-      // Add notes to sequencer and preserve their row indices
+      // Add pasted notes; visual lanes are assigned from overlap after insertion.
       const newNoteIds: number[] = [];
       for (const note of newNotes) {
         const createdNote = this.sequencer.addNote(note.note, note.time, note.length, note.velocity);
-        // Preserve the row index from pasted note
-        if (createdNote && note.rowIndex !== undefined) {
-          createdNote.rowIndex = note.rowIndex;
-        }
         if (createdNote) {
           newNoteIds.push(createdNote.id);
         }
@@ -1373,6 +1333,8 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
     */
   onDocumentPointerCancel(e: PointerEvent) {
     e.stopPropagation();
+    const activeDrag = this.inputService.getDragState();
+    this.restoreNoteGeometry(activeDrag.noteIds ?? []);
     this.inputService.cancelDrag();
     this.selectionService.cancelDragSelection();
     document.body.style.cssText = 'cursor: default !important;';
@@ -1514,9 +1476,25 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
   }
 
   updateRows() {
-    // rows = getMaxDifferentNotes(sequencer.sequence).length
+    const laneEnds: number[] = [];
+    this.noteLaneById.clear();
 
-    this.rows = this.sequence.length;
+    const notes = [...(this.sequence ?? [])].sort((a, b) => {
+      const startDifference = this.timeInBars(a.time) - this.timeInBars(b.time);
+      return startDifference || a.id - b.id;
+    });
+
+    for (const note of notes) {
+      const start = this.timeInBars(note.time);
+      const end = start + this.durationInBars(note.length);
+      let lane = laneEnds.findIndex((laneEnd) => laneEnd <= start + 0.000001);
+      if (lane < 0) lane = laneEnds.length;
+
+      laneEnds[lane] = end;
+      this.noteLaneById.set(note.id, lane);
+    }
+
+    this.rows = Math.max(1, laneEnds.length);
 
     return this.rows;
   }
@@ -1556,20 +1534,36 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
 
   /** Returns the Y position for the passed in note. Y position is for HTML */
   getNoteY = (note: SequenceObject) => {
-    // Use the note's rowIndex if available, otherwise fall back to sequence index
-    const rowIndex = note.rowIndex !== undefined ? note.rowIndex : this.sequencer.sequence.indexOf(note);
-    
-    // Update row count if we see notes in higher rows
-    const maxRowIndex = Math.max(...this.sequencer.sequence.map(n => n.rowIndex || 0));
-    const requiredRows = maxRowIndex + 1;
-    if (requiredRows > this.rows) {
-      this.rows = requiredRows;
-      this.updateWrapperHeight();
-      this.updateNoteHeight();
-    }
-
-    return (this.wrapperHeight / this.rows) * rowIndex;
+    const lane = this.noteLaneById.get(note.id) ?? 0;
+    return (this.wrapperHeight / this.rows) * lane;
   };
+
+  /** Convert stored timeline positions to bar units for overlap layout. */
+  private timeInBars(time: Tone.Unit.Time): number {
+    if (typeof time === "number") return time;
+    const barSeconds = Tone.Time("1m").toSeconds();
+    return barSeconds > 0 ? Tone.Time(time).toSeconds() / barSeconds : 0;
+  }
+
+  private durationInBars(length: Tone.Unit.Time): number {
+    return Math.max(0, this.timeInBars(length));
+  }
+
+  private restoreNoteGeometry(noteIds: number[]): void {
+    const rect = this._timeline?.nativeElement?.getBoundingClientRect();
+    if (!rect || this._bars <= 0) return;
+
+    for (const noteId of noteIds) {
+      const note = this.sequence?.find((item) => item.id === noteId);
+      const noteElement = this._timeline.nativeElement.querySelector(
+        `[data-note-id="${noteId}"]`,
+      ) as HTMLElement | null;
+      if (!note || !noteElement) continue;
+
+      noteElement.style.left = `${(this.timeInBars(note.time) / this._bars) * rect.width}px`;
+      noteElement.style.width = `${(this.durationInBars(note.length) / this._bars) * rect.width}px`;
+    }
+  }
 
   /** Returns the HTML height for the passed in note */
   updateNoteHeight = () => {
@@ -1577,8 +1571,7 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
   };
 
   updateWrapperHeight() {
-    if (this.rows < 3) return (this.wrapperHeight = 100);
-    return (this.wrapperHeight = this.rows * this.minNoteHeight);
+    return (this.wrapperHeight = Math.max(100, this.rows * 36));
   }
 
   /**
@@ -1630,7 +1623,7 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
     let xInPercent = posX / width;
     let time = Math.round(this.bars * xInPercent * 1000) / 1000;
 
-    this.addNote(time, rowIndex);
+    this.addNote(time);
 
     this.update();
     this.saveUndo();
