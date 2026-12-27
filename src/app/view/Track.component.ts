@@ -455,8 +455,6 @@ export class TrackComponent implements AfterViewInit, OnDestroy {
     // Change Tracks Instrument
     onChangeInstrument = (e: InputEvent) => {
 
-        if(this.track.instrument) this.track.instrument.releaseAll()
-
         const ele = e.target as HTMLInputElement
 
         const source = ele.value

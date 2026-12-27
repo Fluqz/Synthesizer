@@ -81,7 +81,6 @@ export class Track implements ISerialize<ITrackSerialization>, IComponent {
     /** Map to keep track of all active/triggered notes. */
     public holdModeNotes: Set<Tone.Unit.Frequency> = new Set()
 
-
     constructor(synthesizer: Synthesizer, instrument?: Instrument) {
 
         this.id = Track.count++
@@ -123,16 +122,39 @@ export class Track implements ISerialize<ITrackSerialization>, IComponent {
      * Instrument will always be the first element in the chain */
     setInstrument(instrument: Instrument) {
 
+        const replacingInstrument = !!this.instrument && this.instrument !== instrument
+        const shouldRestoreHeldNotes = replacingInstrument && (this.hold === 'PLAY' || this.hold === 'HOLD')
+        const heldNotesToRestore = shouldRestoreHeldNotes ? [...this.holdModeNotes] : []
+
         if(this.instrument && this.instrument != instrument) {
 
-            this.releaseNotes()
+            const previous = this.instrument
 
-            this.instrument.disconnect()
-            this.instrument.destroy()
+            // A swap must stop the old instrument even in HOLD/PLAY mode.
+            previous.releaseAll()
+            this.activeNotes.clear()
+            if (!shouldRestoreHeldNotes) this.holdModeNotes.clear()
+            previous.disconnect()
+            previous.destroy()
+
         }
 
         this.instrument = instrument
         this.connectNodes()
+
+        // HOLD notes belong to the track, not to the instrument instance.
+        // Restart them on the replacement instrument without passing through
+        // triggerAttack(), which intentionally ignores attacks while in HOLD.
+        if (heldNotesToRestore.length > 0) {
+
+            const time = Tone.getContext().currentTime
+
+            for (const note of heldNotesToRestore) {
+                
+                this.activeNotes.add(note)
+                this.instrument.triggerAttack(note, time, 1)
+            }
+        }
     }
 
     /** VolumeNode value */
@@ -324,14 +346,15 @@ export class Track implements ISerialize<ITrackSerialization>, IComponent {
         if(this.instrument.type == InstrumentType.MONO) this.activeNotes.clear()
 
         this.activeNotes.add(triggerNote)
+        const scheduledInstrument = this.instrument
 
-        Tone.getTransport().scheduleOnce((t) => {
+        Tone.getTransport().scheduleOnce(() => {
 
             Synthesizer.activeNotes.delete(triggerNote)
 
         }, Tone.Time(time).toSeconds() + Tone.Time(duration).toSeconds())
 
-        this.instrument.triggerAttackRelease(triggerNote, duration, time, velocity)
+        scheduledInstrument.triggerAttackRelease(triggerNote, duration, time, velocity)
     }
 
 
