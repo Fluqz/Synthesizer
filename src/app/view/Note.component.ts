@@ -184,11 +184,11 @@ styles: `
 
     ::ng-deep .note .drag-handle:hover {
         width: 10px;
-        opacity: .6;
+        opacity: .1;
     }
 
     ::ng-deep .note .drag-handle:active {
-        opacity: .9;
+        opacity: .2;
     }
 
     ::ng-deep .note .drag-start {

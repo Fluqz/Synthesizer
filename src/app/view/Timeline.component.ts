@@ -6,19 +6,16 @@ import {
 } from "../synthesizer/sequencer";
 import { Storage } from "../core/storage";
 import { BeatMachine } from "../synthesizer/beat-machine";
-import { timer, type Subscription } from "rxjs";
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
   ElementRef,
-  EventEmitter,
   HostListener,
   Input,
   OnChanges,
   OnDestroy,
   OnInit,
-  Output,
   ViewChild,
 } from "@angular/core";
 import { NoteComponent } from "./Note.component";
@@ -49,23 +46,6 @@ export const convertNoteLength = (n: NoteLength) => {
   }
 };
 
-/**
- * Timeline drag state for a single drag operation
- */
-export interface DragState {
-  active: boolean;
-  type: "move" | "resize-start" | "resize-end" | null;
-  noteId: number | null;
-  startClientX: number;
-  startClientY: number;
-  startTime: number;
-  endTime: number;
-  dragOffsetX: number;
-  dragOffsetY: number;
-  handle: number; // 0 = start, 1 = end
-  startRowIndex: number;
-}
-
 @Component({
   selector: "sy-timeline",
   standalone: true,
@@ -85,7 +65,6 @@ export interface DragState {
         [style.height.px]="wrapperHeight"
         (pointerdown)="onTimelineClick($event)"
         (dblclick)="onTimelineDblClick($event)"
-        (resize)="onResizeTimeline($event)"
       >
         <div *ngIf="timelineRect != undefined">
           <div class="timeline-ui">
@@ -176,7 +155,7 @@ export interface DragState {
                 class="timeline-row"
                 [style.top.px]="(wrapperHeight / rows) * i"
                 [style.height.px]="noteHeight"
-                (dblclick)="onRowDblClick($event, i)"
+                (dblclick)="onRowDblClick($event)"
               ></div>
             }
           </div>
@@ -184,7 +163,7 @@ export interface DragState {
           <div class="timeline-notes">
             @for (note of sequence; track note; let i = $index) {
               <sy-note
-                [note]="getSequenceObject(note)"
+                [note]="note"
                 (onDelete)="removeNote(note)"
                 [sequencer]="sequencer"
                 [timelineRect]="timelineRect"
@@ -212,9 +191,6 @@ export interface DragState {
     }
 
     .timeline {
-      mix-blend-mode: color-dodge;
-      mix-blend-mode: unset;
-
       position: relative;
 
       width: 100%;
@@ -305,31 +281,6 @@ export interface DragState {
       color: var(--c-hl);
       z-index: 101;
     }
-    .timeline .add-remove-cont {
-      height: 100%;
-      width: 50px;
-    }
-
-    .timeline .remove-bar,
-    .timeline .add-bar {
-      display: inline-flex;
-      justify-content: center;
-      align-items: center;
-
-      cursor: pointer;
-
-      width: 50px;
-      height: 50%;
-      background-color: var(--c-w);
-      color: var(--c-b);
-    }
-
-    .timeline .remove-bar:hover,
-    .timeline .add-bar:hover {
-      background-color: var(--c-b);
-      color: var(--c-y);
-    }
-
     /* Timeline rows for double-click note creation */
     .timeline .timeline-rows {
       position: absolute;
@@ -388,21 +339,6 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
   }
   private _bars: number = 1;
 
-  /** Unified drag state management */
-  private dragState: DragState = {
-    active: false,
-    type: null,
-    noteId: null,
-    startClientX: 0,
-    startClientY: 0,
-    startTime: 0,
-    endTime: 0,
-    dragOffsetX: 0,
-    dragOffsetY: 0,
-    handle: 0,
-    startRowIndex: 0,
-  };
-
   /**
    * Grid quantization in bar units
    * Set to null to disable quantization
@@ -433,8 +369,6 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
   /** Height of a single note */
   noteHeight: number = 100;
 
-  minNoteHeight: number = 25;
-
   /** Height of the html wrapper of the timeline. */
   wrapperHeight: number = 100;
 
@@ -445,16 +379,7 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
   currentLinePos = 0;
 
   /** Position tracking interval (60 FPS) */
-  private positionUpdateInterval: any;
-
-  /** Optional: subscription to beat events for snapping UI */
-  private beatSubscription: Subscription;
-
-  /** Reference to currently dragged note element for direct DOM updates */
-  private draggedNoteElement: HTMLElement | null = null;
-
-  /** Store original note time at start of drag to detect changes */
-  private originalNoteTime: number | null = null;
+  private positionUpdateInterval: ReturnType<typeof setInterval> | null = null;
 
   /** Timeline HTML element ref */
   @ViewChild("timeline")
@@ -471,41 +396,18 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
   /** Timeline's client rect object */
   timelineRect: DOMRect;
 
-  /** Stored ID of a currently clicked SequnceObject. */
-  public _clickedSequenceObjectID: number | null = null;
-
-  /** Selected note object */
-  private selectedNote: SequenceObject;
-  /** Temporary object for altering the selected note */
-  private alteredSequenceObject: SequenceObject;
-
-  private isPointerDown = false;
-  private isNoteDrag = false;
   /** Track whether we ever entered actual drag mode (movement > 3px) */
   private dragWasActivated = false;
   /** Track the note ID that was clicked on pointerdown (for opening controls on pure click) */
   private clickedNoteIdOnPointerDown: number | null = null;
-  private noteEle: HTMLElement;
-  /** X Offset of mouse to element origin  */
-  private clickOffsetX: number = 0;
-  /** Client X */
-  private pointerPositionX: number = 0;
-  /** Client Y */
-  private pointerPositionY: number = 0;
-  private pointerMovedAmount: number = 0;
-
-  private noteRect: DOMRect;
-  
   /** Cached timeline rect during drag to prevent recalculation */
   private cachedTimelineRect: DOMRect | null = null;
 
   // Observable streams from services
   selectedNoteIds$: Observable<Set<number>>;
-  clipboard$: Observable<any>;
-  dragState$: Observable<any>;
   isDragging$: Observable<boolean>;
   selectionBox$: Observable<any>;
-  isDragSelecting$: Observable<boolean>;
+  readonly Math = Math;
 
   constructor(
     public cdr: ChangeDetectorRef,
@@ -516,15 +418,12 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
   ) {
     // Initialize observables
     this.selectedNoteIds$ = this.timelineState.selectedNoteIds$;
-    this.clipboard$ = this.timelineState.clipboard$;
-    this.dragState$ = this.inputService.dragState$;
     this.isDragging$ = this.inputService.isDragging$;
     this.selectionBox$ = this.selectionService.selectionBox$;
-    this.isDragSelecting$ = this.selectionService.isDragSelecting$;
   }
 
-  @HostListener('window:resize', ['$event'])
-  onResize(e) {
+  @HostListener("window:resize")
+  onResize(): void {
     this.update();
   }
 
@@ -534,19 +433,6 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   ngOnInit() {
-    // Subscribe to state changes for change detection
-    this.selectedNoteIds$.subscribe(() => {
-      this.cdr.markForCheck();
-    });
-
-    this.isDragging$.subscribe(() => {
-      this.cdr.markForCheck();
-    });
-
-    this.isDragSelecting$.subscribe(() => {
-      this.cdr.markForCheck();
-    });
-
     // Register keyboard callbacks
     this.keyboardService.registerCallbacks({
       onCopy: () => this.onCopyFeedback(),
@@ -565,11 +451,6 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
     this.inputService.setSequencer(this.sequencer);
 
     if (this.timelineRect) {
-      this.inputService.setConfig(
-        this._bars,
-        this.gridQuantize,
-        this.timelineRect,
-      );
       this.selectionService.setTimelineElement(this.timeline);
     }
 
@@ -658,18 +539,11 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
 
   ngOnChanges() {
     this.update();
-    // if(this.selectedNote) this.getSequenceObject(this.selectedNote)
   }
 
   ngOnDestroy() {
-    // Clean up position tracking interval
-    if (this.positionUpdateInterval) {
+    if (this.positionUpdateInterval !== null) {
       clearInterval(this.positionUpdateInterval);
-    }
-
-    // Clean up beat subscription if it exists
-    if (this.beatSubscription) {
-      this.beatSubscription.unsubscribe();
     }
   }
 
@@ -691,8 +565,6 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
 
   /** DblClick Timeline event */
   onTimelineDblClick(e: MouseEvent) {
-    // console.log('onTimelineDblClick')
-
     this.timelineRect = this.timeline.getBoundingClientRect();
 
     const width = this.timelineRect.width;
@@ -703,242 +575,78 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
     let time = Math.round(this.bars * xInPercent * 1000) / 1000;
 
     this.addNote(time);
-
-    this.update();
-
-    this.saveUndo();
   }
 
-  /** Pointerdown Timeline event - Route to services */
-  onTimelineClick(e: PointerEvent) {
-   e.stopPropagation();
+  /** Route pointer input to note move, resize, or empty-space selection. */
+  onTimelineClick(event: PointerEvent): void {
+    event.stopPropagation();
+    this.dragWasActivated = false;
+    this.clickedNoteIdOnPointerDown = null;
 
-   const target = e.target as HTMLElement;
-   // Check if the immediate target (not parent) is a drag handle
-   const isDragHandleTarget = target.classList.contains('drag-handle');
-   const dragHandle = isDragHandleTarget ? target : null;
-   const noteElement = target.closest('.note') as HTMLElement | null;
-   const controlBtn = target.closest('.note-controls') as HTMLElement | null;
-   
-   // Diagnostic: Log notes in sequence to detect any with length 0
-   const notesWithZeroLength = this.sequence.filter(n => 
-     typeof n.length === 'number' && n.length === 0
-   );
-   if (notesWithZeroLength.length > 0) {
-     console.warn('⚠️ Found notes with length 0 in sequence:', notesWithZeroLength);
-   }
+    const target = event.target as HTMLElement;
+    const noteElement = target.closest<HTMLElement>(".note");
+    const control = target.closest(".note-controls");
+    const handle = target.closest<HTMLElement>(".drag-handle");
 
-   if (dragHandle && noteElement) {
-     // RESIZE HANDLE: Start resize
-      const noteId = parseInt(noteElement.getAttribute('data-note-id') || '0');
-      const handleType = dragHandle.getAttribute('data-handle');
-      const handle = handleType === 'start' ? 0 : 1;
+    if (control) return;
 
-      // Check if this note is part of multi-selection
+    this.onResizeTimeline();
+    this.cachedTimelineRect = this.timelineRect;
+
+    if (noteElement && handle) {
+      const noteId = Number(noteElement.dataset["noteId"]);
+      const edge: 0 | 1 = handle.dataset["handle"] === "start" ? 0 : 1;
       const selectedIds = this.timelineState.getSelectedNoteIds();
+
       if (selectedIds.includes(noteId) && selectedIds.length > 1) {
-        // Resize all selected notes together
-        this.inputService.startResizeMultiple(selectedIds, handle, e);
+        this.inputService.startResizeMultiple(selectedIds, edge, event);
       } else {
-        // Resize only this note
-        this.inputService.startResize(noteId, handle, e);
+        this.inputService.startResize(noteId, edge, event);
       }
-    } else if (controlBtn) {
-      // NOTE CONTROL BUTTON: Don't start drag
       return;
-    } else if (noteElement) {
-      // NOTE BODY: Handle selection + potential drag
-      const noteId = parseInt(noteElement.getAttribute('data-note-id') || '0');
-      const previouslySelected = this.timelineState.isNoteSelected(noteId);
-      
-      // Track which note was clicked (for potential controls opening on pointerup)
+    }
+
+    if (noteElement) {
+      const noteId = Number(noteElement.dataset["noteId"]);
       this.clickedNoteIdOnPointerDown = noteId;
 
-      if (e.ctrlKey || e.metaKey) {
+      if (event.ctrlKey || event.metaKey) {
         this.timelineState.toggleSelectNote(noteId);
-        this._clickedSequenceObjectID = null;
         this.clickedNoteIdOnPointerDown = null;
-      } else if (e.shiftKey) {
+      } else if (event.shiftKey) {
         this.timelineState.selectNote(noteId, false);
-        this._clickedSequenceObjectID = null;
         this.clickedNoteIdOnPointerDown = null;
-      } else {
-        this._clickedSequenceObjectID = null;
       }
 
-      // Clear any stale altered sequence object before starting drag
-      this.alteredSequenceObject = null;
-      
-      // Reset drag activation flag for this new operation
-      this.dragWasActivated = false;
-
-      // Start drag with the clicked note, or current selection if clicking on already-selected note
       const selectedIds = this.timelineState.getSelectedNoteIds();
-      
-      // Determine which notes to drag
-      let notesToDrag: number[];
-      if (this.clickedNoteIdOnPointerDown !== null) {
-        const isClickedNoteSelected = selectedIds.includes(this.clickedNoteIdOnPointerDown);
-        if (isClickedNoteSelected) {
-          notesToDrag = selectedIds;
-        } else {
-          notesToDrag = [this.clickedNoteIdOnPointerDown];
-        }
-      } else {
-        notesToDrag = selectedIds;
-      }
-      
-      if (notesToDrag.length > 0) {
-        // Cache the timeline rect before starting drag
-        // Always refresh timelineRect on pointerdown to ensure we have current dimensions
-        if (this.timeline) {
-          this.timelineRect = this.timeline.getBoundingClientRect();
-        }
-        this.cachedTimelineRect = this.timelineRect;
-        this.inputService.startDragMultiple(notesToDrag, e);
-      }
-    } else {
-      // EMPTY TIMELINE: Start rectangular selection or clear
-      if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
-        this.timelineState.clearSelection();
-      }
-      this.selectionService.startDragSelection(e);
-    }
-  }
-
-  /**
-    * Handle pointer down on note body
-    */
-  private handleNotePointerDown(event: PointerEvent, noteElement: Element | null) {
-    if (!noteElement) {
-      return;
-    }
-    event.preventDefault();
-
-    const noteId = (noteElement as HTMLElement).getAttribute("data-note-id");
-    if (!noteId) {
+      const noteIdsToDrag = selectedIds.includes(noteId) ? selectedIds : [noteId];
+      this.inputService.startDragMultiple(noteIdsToDrag, event);
       return;
     }
 
-    const note = this.sequence.find((n) => n.id === parseInt(noteId));
-    if (!note) {
-      return;
+    if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      this.timelineState.clearSelection();
     }
-
-    const noteElem = noteElement as HTMLElement;
-
-    this.isPointerDown = true;
-    document.body.style.cursor = "grabbing";
-
-    this.noteEle = noteElem;
-    this.draggedNoteElement = noteElem;
-    this.pointerPositionX = event.clientX;
-    this.pointerPositionY = event.clientY;
-    this.pointerMovedAmount = 0;
-
-    // Store initial position of the note
-    const noteX =
-      (Tone.Time(note.time).toSeconds() / this.sequencer.bars) *
-      this.timelineRect.width;
-
-    this.clickOffsetX = event.clientX - this.timelineRect.left - noteX;
-
-    this.noteRect = noteElem.getBoundingClientRect();
-
-    this.selectedNote = note;
-    this.originalNoteTime = Tone.Time(note.time).toSeconds();
-
-    if (!this.alteredSequenceObject) this.alteredSequenceObject = { ...note };
+    this.selectionService.startDragSelection(event);
   }
 
-  /**
-   * Handle pointer down on resize handle
-   */
-  private handleResizeStart(
-    event: PointerEvent,
-    handleElement: Element | null,
-    noteElement: Element | null,
-  ) {
-    if (!handleElement || !noteElement) return;
-    event.preventDefault();
+  /** Refresh timeline geometry and keep drag calculations in sync. */
+  onResizeTimeline(): void {
+    const element = this._timeline?.nativeElement;
+    if (!element) return;
 
-    const handleElem = handleElement as HTMLElement;
-    const noteElem = noteElement as HTMLElement;
-
-    const noteId = noteElem.getAttribute("data-note-id");
-    const handleType = handleElem.getAttribute("data-handle");
-
-    if (!noteId || !handleType) return;
-
-    const note = this.sequence.find((n) => n.id === parseInt(noteId));
-    if (!note) return;
-
-    this.draggedNoteElement = noteElem;
-
-    const noteTimeInBars = typeof note.time === "number" ? note.time : 0;
-    const noteLengthInBars = typeof note.length === "number" ? note.length : 0;
-
-    // Cache the timeline rect at the start of resize for consistent calculations
-    this.cachedTimelineRect = this._timeline?.nativeElement?.getBoundingClientRect() || this.timelineRect;
-
-
-
-    this.dragState = {
-      active: true,
-      type: handleType === "start" ? "resize-start" : "resize-end",
-      noteId: note.id,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      startTime: noteTimeInBars,
-      endTime: noteTimeInBars + noteLengthInBars,
-      dragOffsetX: event.clientX - noteElem.getBoundingClientRect().left,
-      dragOffsetY: 0,
-      handle: handleType === "start" ? 0 : 1,
-      startRowIndex: 0,
-    };
-
-    this.selectedNote = note;
-    this.alteredSequenceObject = null;
-    this._clickedSequenceObjectID = null;
-  }
-  /** Resize Timeline event - need to get clientRect from timeline */
-  onResizeTimeline(e?) {
-    // console.log('onResizeTimeline')
-
-    // if(e instanceof Event) timelineRect = (e.target as HTMLElement).getBoundingClientRect()
-    // else timelineRect = e.getBoundingClientRect()
-
-    if (this.timeline != undefined)
-      this.timelineRect = this.timeline.getBoundingClientRect();
+    this.timelineRect = element.getBoundingClientRect();
+    this.inputService.setConfig(this._bars, this.gridQuantize, this.timelineRect);
   }
 
   /** Add new note to sequencer */
-  addNote(time: Tone.Unit.Time, note?: Tone.Unit.Frequency | number, rowIndex?: number) {
-    let noteFreq: Tone.Unit.Frequency;
-
-    if (typeof note === 'number') {
-      // If second param is a number, treat it as rowIndex
-      rowIndex = note;
-      noteFreq = Synthesizer.lastNotePlayed || "F3";
-    } else if (note == undefined) {
-      if (Synthesizer.lastNotePlayed != undefined)
-        noteFreq = Synthesizer.lastNotePlayed;
-      else noteFreq = "F3";
-    } else {
-      noteFreq = note;
-    }
-
-    const newNote = this.sequencer.addNote(
-      noteFreq,
+  addNote(time: Tone.Unit.Time, note: Tone.Unit.Frequency = Synthesizer.lastNotePlayed ?? "F3") {
+    this.sequencer.addNote(
+      note,
       time,
       convertNoteLength(this.sequencer.noteLength),
       1,
     );
-
-    // Assign to specific row if provided
-    if (rowIndex !== undefined && newNote) {
-      newNote.rowIndex = rowIndex;
-    }
 
     this.update();
 
@@ -961,7 +669,7 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
   updateNoteYArray() {
     this.noteYArray.length = 0;
 
-    for (let n of this.sequence) {
+    for (const n of this.sequence ?? []) {
       this.noteYArray.push(this.getNoteY(n));
     }
   }
@@ -1005,15 +713,12 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
     if (dragState.active && !this.inputService.isCurrentlyDragging()) {
       // Calculate movement distance
       const deltaX = e.clientX - dragState.startClientX;
-      const deltaY = e.clientY - dragState.startClientY;
-      const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
+      const distance = Math.abs(deltaX);
       
       // If movement exceeds threshold (3px), activate actual dragging
       if (distance > 3) {
         this.inputService.setDragging(true);
         this.dragWasActivated = true;
-        this._clickedSequenceObjectID = null;
-        
         // Clear selection if dragging an unselected note
         // This prevents previously selected notes from staying selected when dragging a different note
         const draggedNoteIds = dragState.noteIds || [];
@@ -1031,8 +736,7 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
       }
     }
 
-    // Handle resize operations directly (legacy resize handler)
-    // Both note moves and edge resizes use the same service state and bar units.
+    // Note moves and edge resizes share the input service preview path.
     if (this.inputService.isCurrentlyDragging()) {
       document.body.style.cssText = 'cursor: grabbing !important;';
       
@@ -1060,118 +764,21 @@ export class TimelineComponent implements OnInit, OnChanges, OnDestroy {
       }
     }
 
-    // Handle rectangular selection
     if (this.selectionService.isCurrentlyDragSelecting()) {
       this.selectionService.updateDragSelection(e);
     }
   }
 
-  /**
-   * Handle note body drag movement
-   */
-  private handleNotePointerMove(e: PointerEvent) {
-console.log('🟠 handleNotePointerMove - checking conditions', {
-      isPointerDown: this.isPointerDown,
-      noteEle: !!this.noteEle,
-      selectedNote: !!this.selectedNote,
-      draggedNoteElement: !!this.draggedNoteElement
-    });
-    
-    if (!this.isPointerDown) {
-      console.log('❌ !isPointerDown');
-      return;
-    }
-    if (!this.noteEle) {
-      console.log('❌ !noteEle');
-      return;
-    }
-    if (!this.selectedNote || !this.draggedNoteElement) {
-      console.log('❌ !selectedNote || !draggedNoteElement');
-      return;
-    }
-
-    this.pointerMovedAmount += Math.sqrt(
-      Math.pow(e.clientX - this.pointerPositionX, 2) +
-        Math.pow(e.clientY - this.pointerPositionY, 2),
-    );
-
-    this.pointerPositionX = e.clientX;
-    this.pointerPositionY = e.clientY;
-
-    console.log('📏 Movement amount:', this.pointerMovedAmount);
-
-    // Only mark as drag if movement exceeds threshold
-    if (this.pointerMovedAmount < 3) {
-      console.log('⏸️ Movement below threshold (3px), not dragging yet');
-      return;
-    }
-    
-    console.log('✅ Starting actual drag, pointerMovedAmount:', this.pointerMovedAmount);
-
-    this.isNoteDrag = true;
-    // Close controls immediately when drag starts
-    this._clickedSequenceObjectID = null;
-    this.cdr.markForCheck();
-    document.body.style.cssText = "cursor: grabbing !important;";
-
-    const width = this.timelineRect.width;
-
-    // Calculate position maintaining cursor offset
-    let posX = e.clientX - this.timelineRect.left - this.clickOffsetX;
-
-    // Right boundary check
-    if (posX + this.noteRect.width > width) {
-      posX = width - this.noteRect.width;
-    }
-
-    // Left boundary check
-    if (posX < 0) {
-      posX = 0;
-    }
-
-    // Convert pixel position to time in bars
-    const xPercent = posX / width;
-    let time = xPercent * this._bars;
-
-    // Quantize to grid if Shift is NOT held and quantization is enabled
-    if (!e.shiftKey && this.gridQuantize !== null) {
-      const gridInBars = this.gridQuantize;
-      time = Math.round(time / gridInBars) * gridInBars;
-    }
-
-    // Initialize alteredSequenceObject if not already done
-    if (!this.alteredSequenceObject) {
-      this.alteredSequenceObject = { ...this.selectedNote };
-    }
-
-    // Only update if time actually changed
-    const currentTime =
-      typeof this.alteredSequenceObject.time === "number"
-        ? this.alteredSequenceObject.time
-        : 0;
-    if (Math.abs(currentTime - time) > 0.0001) {
-      this.alteredSequenceObject.time = time;
-      // Update DOM directly for smooth drag (no change detection)
-      this.draggedNoteElement.style.left = posX + "px";
-    }
-
-    this.updateWrapperHeight();
-  }
-
-  /**
-     * Unified pointer up handler for both drag and rectangular selection
-     */
-  onDocumentPointerUp(e: PointerEvent) {
-    e.stopPropagation();
+  /** Finish a note gesture or rectangular selection. */
+  onDocumentPointerUp(event: PointerEvent): void {
+    event.stopPropagation();
 
     const activeDrag = this.inputService.getDragState();
     const wasResize = activeDrag.active && activeDrag.type?.includes("resize");
     const commit = activeDrag.active
-      ? this.inputService.endDrag(e)
+      ? this.inputService.endDrag(event)
       : { success: false, updatedNotes: new Map<number, { time: number; length: number }>() };
 
-    // Restore the canonical geometry after a preview. Clearing these styles
-    // removes Angular's rendered left/width values and sends notes to x = 0.
     this.restoreNoteGeometry(activeDrag.noteIds ?? []);
     this.cachedTimelineRect = null;
 
@@ -1181,113 +788,30 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
     }
 
     if (wasResize) {
-      document.body.style.cssText = 'cursor: default !important;';
+      document.body.style.cursor = "default";
+      this.dragWasActivated = false;
       this.cdr.markForCheck();
       return;
     }
 
-    // Handle rectangular selection end first
-    const selectedIds = this.selectionService.endDragSelection(e);
+    const selectedIds = this.selectionService.endDragSelection(event);
     if (selectedIds.length > 0) {
       this.timelineState.selectNotes(selectedIds);
     } else {
-      // Open note controls ONLY if this was a pure click (never entered drag mode)
-      // Check if the target was a note element
-      const target = e.target as HTMLElement;
-      const noteElement = target.closest('.note') as HTMLElement | null;
-      
-      // Only open controls if:
-      // 1. No drag was activated (movement never exceeded threshold), AND
-      // 2. A note was clicked on pointerdown AND
-      // 3. The pointerup happened on the same note
+      const noteElement = (event.target as HTMLElement).closest<HTMLElement>(".note");
       const wasPureClick = !this.dragWasActivated && this.clickedNoteIdOnPointerDown !== null;
-      
-      if (wasPureClick && noteElement) {
-        const noteId = parseInt(noteElement.getAttribute('data-note-id') || '0');
-        if (noteId === this.clickedNoteIdOnPointerDown) {
-          const isNoteSelected = this.timelineState.isNoteSelected(noteId);
-          if (!isNoteSelected) {
-            this.timelineState.selectNote(noteId, true);
-          }
-          
-          const selectedNote = this.sequence.find(n => n.id === noteId);
-          if (selectedNote) {
-            this._clickedSequenceObjectID = selectedNote.id;
-          }
+      const noteId = Number(noteElement?.dataset["noteId"]);
+
+      if (wasPureClick && noteElement && noteId === this.clickedNoteIdOnPointerDown) {
+        if (!this.timelineState.isNoteSelected(noteId)) {
+          this.timelineState.selectNote(noteId, true);
         }
       }
-      
-      this.clickedNoteIdOnPointerDown = null;
     }
 
-    // CRITICAL: Always clear alteredSequenceObject after drag ends
-    if (this.alteredSequenceObject) {
-      this.alteredSequenceObject = null;
-    }
-
-    document.body.style.cssText = 'cursor: default !important;';
-    this.cdr.markForCheck();
-  }
-
-  /**
-    * Handle note drag end - commit changes
-    * DEPRECATED: This function is from the old drag system and may conflict with new system
-    */
-  private handleNotePointerUp(e: PointerEvent) {
-    console.log('🟣 handleNotePointerUp called (OLD SYSTEM)', { isNoteDrag: this.isNoteDrag, selectedNote: !!this.selectedNote });
-    if (!this.selectedNote) {
-      console.log('❌ !selectedNote, returning');
-      return;
-    }
-
-    if (
-      this.selectedNote &&
-      this.alteredSequenceObject &&
-      this.selectedNote.id === this.alteredSequenceObject.id
-    ) {
-      if (this.originalNoteTime !== this.alteredSequenceObject.time) {
-        this.sequencer.updateNote(
-          this.alteredSequenceObject.id,
-          this.alteredSequenceObject.note,
-          this.alteredSequenceObject.time,
-          this.alteredSequenceObject.length,
-          this.alteredSequenceObject.velocity,
-        );
-
-        this.updateWrapperHeight();
-        this.saveUndo();
-      }
-    }
-
-    // Only clear manual DOM styles if the note actually changed position
-    const noteChanged =
-      this.originalNoteTime !== this.alteredSequenceObject.time;
-    if (this.draggedNoteElement && noteChanged) {
-      this.draggedNoteElement.style.left = "";
-    }
-
-    // Determine if this was just a click or actual drag
-    if (!this.isNoteDrag) {
-      // This was just a click (never entered drag mode) - show controls
-      this._clickedSequenceObjectID = this.selectedNote.id;
-      console.log('✅ CLICK: Selected note for controls', this.selectedNote.id, 'isNoteDrag:', this.isNoteDrag);
-    } else {
-      // This was a drag - hide controls after dragging
-      this._clickedSequenceObjectID = null;
-      console.log('✅ DRAG: Cleared selection, controls hidden', 'isNoteDrag:', this.isNoteDrag);
-    }
-
-    // Reset drag state
-    this.selectedNote = null;
-    this.alteredSequenceObject = null;
-    this.originalNoteTime = null;
-    this.clickOffsetX = 0;
-    this.noteRect = null;
-    this.isNoteDrag = false;
-    this.noteEle = null;
-    this.draggedNoteElement = null;
-
-    // Trigger change detection for selection state update
+    this.clickedNoteIdOnPointerDown = null;
+    this.dragWasActivated = false;
+    document.body.style.cursor = "default";
     this.cdr.markForCheck();
   }
 
@@ -1335,144 +859,12 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
     e.stopPropagation();
     const activeDrag = this.inputService.getDragState();
     this.restoreNoteGeometry(activeDrag.noteIds ?? []);
+    this.cachedTimelineRect = null;
+    this.clickedNoteIdOnPointerDown = null;
+    this.dragWasActivated = false;
     this.inputService.cancelDrag();
     this.selectionService.cancelDragSelection();
     document.body.style.cssText = 'cursor: default !important;';
-  }
-
-  /**
-   * Handle resize drag movement
-   * Hold Shift to bypass quantization (free-form resize)
-   */
-  resizeNoteMoveHandler = (e: PointerEvent) => {
-    if (!this.dragState.active || !this.dragState.type?.includes("resize"))
-      return;
-    if (!this.selectedNote || !this.draggedNoteElement) return;
-
-    const deltaX = e.clientX - this.dragState.startClientX;
-    const hasMovement = Math.abs(deltaX) > 3;
-
-    // Only initialize alteredSequenceObject and apply styles if there's actual movement
-    if (!hasMovement) return;
-
-    // Initialize alteredSequenceObject on first significant movement
-    if (!this.alteredSequenceObject) {
-      this.alteredSequenceObject = { ...this.selectedNote };
-    }
-
-    // Use cached rect from start of drag for consistent calculations
-    const rect = this.cachedTimelineRect || this.timelineRect;
-    
-    // Convert pixels to bar units
-    const pixelsPerBar = rect.width / this._bars;
-    const deltaInBars = deltaX / pixelsPerBar;
-
-    let newStartTime = this.dragState.startTime;
-    let newEndTime = this.dragState.endTime;
-    const minDuration = 0.05; // Minimum note length in bars
-
-    if (this.dragState.handle === 0) {
-      // Dragging start handle
-      newStartTime = this.dragState.startTime + deltaInBars;
-      newStartTime = Math.max(
-        0,
-        Math.min(newStartTime, newEndTime - minDuration),
-      );
-
-      // Apply quantization if enabled and Shift not held
-      if (!e.shiftKey && this.gridQuantize !== null) {
-        newStartTime =
-          Math.round(newStartTime / this.gridQuantize) * this.gridQuantize;
-      }
-    } else {
-      // Dragging end handle
-      newEndTime = this.dragState.endTime + deltaInBars;
-      newEndTime = Math.max(newStartTime + minDuration, newEndTime);
-
-      // Apply quantization if enabled and Shift not held
-      if (!e.shiftKey && this.gridQuantize !== null) {
-        newEndTime =
-          Math.round(newEndTime / this.gridQuantize) * this.gridQuantize;
-      }
-    }
-
-    this.alteredSequenceObject.time = newStartTime;
-    this.alteredSequenceObject.length = newEndTime - newStartTime;
-
-    // Update DOM directly for smooth drag (no change detection)
-    const newWidth =
-      ((newEndTime - newStartTime) / this._bars) * rect.width;
-
-    // Only update left position when dragging start handle
-    if (this.dragState.handle === 0) {
-      const newLeft = (newStartTime / this._bars) * rect.width;
-      this.draggedNoteElement.style.left = newLeft + "px";
-    }
-
-    this.draggedNoteElement.style.width = newWidth + "px";
-  };
-
-  /**
-    * End resize operation
-    */
-  resizeNoteEndHandler = (e: PointerEvent) => {
-    if (!this.dragState.active || !this.dragState.type?.includes("resize"))
-      return;
-
-    // Only commit if there was actual resize movement
-    const hasMovement = Math.abs(e.clientX - this.dragState.startClientX) > 3;
-
-    if (hasMovement && this.selectedNote && this.alteredSequenceObject) {
-      this.sequencer.updateNote(
-        this.selectedNote.id,
-        this.alteredSequenceObject.note,
-        this.alteredSequenceObject.time,
-        this.alteredSequenceObject.length,
-        this.alteredSequenceObject.velocity,
-      );
-
-      this.updateWrapperHeight();
-      this.saveUndo();
-    }
-
-    // Only clear DOM styles if we actually applied them (i.e., if alteredSequenceObject was created)
-    if (this.alteredSequenceObject && this.draggedNoteElement) {
-      if (this.dragState.handle === 0) {
-        this.draggedNoteElement.style.left = "";
-      }
-      this.draggedNoteElement.style.width = "";
-    }
-
-    // Reset drag state
-    this.dragState = {
-      active: false,
-      type: null,
-      noteId: null,
-      startClientX: 0,
-      startClientY: 0,
-      startTime: 0,
-      endTime: 0,
-      dragOffsetX: 0,
-      dragOffsetY: 0,
-      handle: 0,
-      startRowIndex: 0,
-    };
-
-    this.selectedNote = null;
-    this.alteredSequenceObject = null;
-    this.draggedNoteElement = null;
-
-    // Trigger change detection after reset
-    this.cdr.markForCheck();
-  };
-
-  /** The Note component is filled with a SequenceObject. On some events like dragndrop
-   * the selected sequenceObject is replaced with an temporal sequenceObject to visualize the process
-   * without manipulating the real sequence of the sequencer. */
-  getSequenceObject(note: SequenceObject): SequenceObject {
-    if (this.alteredSequenceObject && this.alteredSequenceObject.id == note.id)
-      return this.alteredSequenceObject;
-    return note;
   }
 
   updateRows() {
@@ -1496,41 +888,7 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
 
     this.rows = Math.max(1, laneEnds.length);
 
-    return this.rows;
   }
-
-  /** Returns the maximal amount of overlaps of the array */
-  getMaxDifferentNotes(notes: SequenceObject[]) {
-    let _notes = [];
-    for (let n of notes) {
-      if (_notes.indexOf(n.note) == -1) _notes.push(n.note);
-    }
-
-    return _notes;
-  }
-
-  /** Returns an array with all notes (including the passed in note) that overlap with the passed in note. */
-  getYOverlappingNotesByNote = (() => {
-    let t1: number, t2: number, l1: number, l2: number;
-
-    return (note: SequenceObject) => {
-      const notes: SequenceObject[] = [note];
-
-      t1 = Tone.Time(note.time).toSeconds();
-      l1 = Tone.Time(note.length).toSeconds();
-
-      for (let n2 of this.sequencer.sequence) {
-        t2 = Tone.Time(n2.time).toSeconds();
-        l2 = Tone.Time(n2.length).toSeconds();
-
-        if ((t1 > t2 && t1 < t2 + l2) || (t1 + l1 > t2 && t1 + l1 < t2 + l2)) {
-          notes.push(n2);
-        }
-      }
-
-      return notes;
-    };
-  })();
 
   /** Returns the Y position for the passed in note. Y position is for HTML */
   getNoteY = (note: SequenceObject) => {
@@ -1566,40 +924,12 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
   }
 
   /** Returns the HTML height for the passed in note */
-  updateNoteHeight = () => {
+  updateNoteHeight() {
     return (this.noteHeight = this.wrapperHeight / this.rows);
-  };
+  }
 
   updateWrapperHeight() {
     return (this.wrapperHeight = Math.max(100, this.rows * 36));
-  }
-
-  /**
-   * Quantize time value in bars to nearest grid position
-   * @param timeInBars - Time in bar units
-   * @returns Quantized time
-   */
-  quantizeToGrid(timeInBars: number): number {
-    if (this.gridQuantize === null) return timeInBars;
-    return Math.round(timeInBars / this.gridQuantize) * this.gridQuantize;
-  }
-
-  /**
-   * Calculate row position based on overlapping notes
-   * Notes that overlap get stacked vertically
-   */
-  calculateNoteRow(note: SequenceObject): number {
-    const overlappingNotes = this.getYOverlappingNotesByNote(note);
-
-    // Sort overlapping notes by time
-    overlappingNotes.sort((a, b) => {
-      const timeA = Tone.Time(a.time).toSeconds();
-      const timeB = Tone.Time(b.time).toSeconds();
-      return timeA - timeB;
-    });
-
-    // Find this note's position in the overlap group
-    return overlappingNotes.indexOf(note);
   }
 
   /**
@@ -1612,7 +942,7 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
   /**
    * Handle row double-click to add a note to that row
    */
-  onRowDblClick(e: MouseEvent, rowIndex: number) {
+  onRowDblClick(e: MouseEvent) {
     e.stopPropagation();
 
     this.timelineRect = this.timeline.getBoundingClientRect();
@@ -1624,24 +954,9 @@ console.log('🟠 handleNotePointerMove - checking conditions', {
     let time = Math.round(this.bars * xInPercent * 1000) / 1000;
 
     this.addNote(time);
-
-    this.update();
-    this.saveUndo();
   }
 
-  /**
-   * Add a row to the timeline
-   */
-  onAddRow() {
-    this.inputService.addRow();
-    this.rows += 1;
-    this.updateWrapperHeight();
-    this.updateNoteHeight();
-    this.updateRowArray();
-    this.cdr.markForCheck();
-  }
-
-  saveUndo = () => {
+  saveUndo() {
     Storage.saveUndo(JSON.stringify(this.sequencer.synthesizer.serializeOut()));
-  };
+  }
 }

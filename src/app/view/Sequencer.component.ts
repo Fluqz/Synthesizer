@@ -52,7 +52,6 @@ export const convertNoteLength = (n: NoteLength) => {
                 <div class="btn duplicate" title="Duplicate sequencer" (click)="onDuplicateHandler($event)">D</div>
                 
                 <div class="btn bars deactivated" title="Amount of bars">{{sequencer.bars}}</div>
-                <div class="btn add-row" title="Add row" (click)="onAddRow()">+R</div>
                 <div class="btn delete" title="Delete sequencer" (click)="onDelete()">&#x2715;</div>
                 
             </div>
@@ -94,7 +93,7 @@ export const convertNoteLength = (n: NoteLength) => {
 
             <div class="sequence-wrapper">
 
-                <sy-timeline [sequencer]="sequencer" [sequence]="sequencer.sequence" [bars]="bars" (onAddNote)="addNote($event)" />
+                <sy-timeline [sequencer]="sequencer" [sequence]="sequencer.sequence" [bars]="bars" />
 
                 <div class="add-remove-cont">
 
@@ -343,17 +342,8 @@ export class SequencerComponent implements AfterViewInit, OnDestroy {
 
         this.saveUndo()
     }
-
-    /** Add a new row to timeline */
-    onAddRow() {
-        
-        if (this.timelineComponent) {
-            this.timelineComponent.onAddRow()
-        }
-    }
     
     getNotesInBar(bar: number) {
-        console.log('getNotesInBar', bar, this.sequencer.bars)
         
         const notes: SequenceObject[] = []
         
