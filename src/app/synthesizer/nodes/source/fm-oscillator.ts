@@ -65,8 +65,6 @@ export class FMOscillator extends Instrument {
         this.osc = new Tone.FMOscillator(this.frequency)
         this.osc.start(Tone.getContext().currentTime)
 
-        console.log('AMOSC', this.osc.get())
-
         this.envelope = new Tone.AmplitudeEnvelope()
         this.gain = new Tone.Gain(1)
 

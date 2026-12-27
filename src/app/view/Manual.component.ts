@@ -18,10 +18,11 @@ import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from 
 
             <div class="text-1">
 
+                Welcome
+
                 This tool is sort of a synthesizer builder playable by keys or sequencers.
 
-                Add multiple sound sources and combine them by playing them all at the same time.
-                Group them by assigning a different channel to trigger them from multiple different input sources.
+                Add multiple sound sources to combine them 
 
             </div>
             

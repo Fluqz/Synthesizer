@@ -31,8 +31,14 @@ import { CommonModule } from '@angular/common';
 
         <div class="menu-content"> 
 
+        @if (navigation == 'SETTINGS') {
+
             <sy-settings [active]="navigation == 'SETTINGS'"></sy-settings>
+        }
+        @else {
+
             <sy-manual [active]="navigation == 'MANUAL'"></sy-manual>
+        }
 
         </div>
 

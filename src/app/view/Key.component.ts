@@ -17,8 +17,7 @@ import { Key } from "../synthesizer/key";
     <div 
         class="key" 
         [class.black]="key.note[1] == '#' || key.note[1] === 'b'"
-        [class.pressed]="key.isPressed"
-        [style]="key.isPressed ? 'transform: scale(1.1); transform-origin: center;' : ''">
+        [class.pressed]="key.isPressed">
         
         <!-- on:pointerdown={onTrigger}  -->
         <!-- on:pointerup={onRelease}  -->
